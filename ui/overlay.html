@@ -1,0 +1,1386 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>相关知识 · 灵动岛助手</title>
+<style>
+  :root {
+    --island-bg: #0b0d12;
+    --island-surface: rgba(255, 255, 255, 0.065);
+    --island-surface-hover: rgba(255, 255, 255, 0.11);
+    --island-border: rgba(255, 255, 255, 0.12);
+    --island-border-subtle: rgba(255, 255, 255, 0.08);
+    --text-1: #f5f7fb;
+    --text-2: rgba(235, 240, 250, 0.72);
+    --text-3: rgba(215, 224, 240, 0.46);
+    --blue: #4e8dff;
+    --blue-bright: #73a7ff;
+    --blue-bg: rgba(78, 141, 255, 0.16);
+    --green: #32d583;
+    --mint: #2dd4bf;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+    --spring: cubic-bezier(0.22, 1.18, 0.36, 1);
+    --notch-w: 0px;
+    --notch-h: 0px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-1);
+    background: transparent;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  /* Browser fallback console styling */
+  body.web-mode {
+    background: radial-gradient(circle at top center, #1b2234 0%, #0d1017 65%);
+    min-height: 100vh;
+    overflow: auto;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 28px 16px;
+  }
+
+  .stage {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 6px 28px 28px;
+  }
+  body.notched .stage {
+    padding: 0 28px 28px;
+  }
+  body.notched.state-idle .stage {
+    padding: 0;
+  }
+  body.web-mode .stage {
+    padding: 0;
+  }
+
+  /* The Dynamic Island Capsule */
+  .island {
+    position: relative;
+    background: var(--island-bg);
+    color: var(--text-1);
+    border: 1px solid var(--island-border);
+    border-radius: 24px;
+    box-shadow:
+      0 12px 24px rgba(0, 0, 0, 0.44),
+      0 2px 8px rgba(0, 0, 0, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    overflow: hidden;
+    transform-origin: top center;
+    transition:
+      width 0.34s var(--spring),
+      border-radius 0.3s ease,
+      box-shadow 0.3s ease,
+      border-color 0.25s ease;
+    will-change: width, transform;
+  }
+
+  /* Flush-to-notch silhouette on MacBook notched screens */
+  body.notched .island {
+    background: #000000;
+    border-top: none;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    box-shadow:
+      0 12px 24px rgba(0, 0, 0, 0.46),
+      0 2px 8px rgba(0, 0, 0, 0.3);
+  }
+  body.notched .island.mode-idle {
+    width: calc(var(--notch-w) + 176px);
+    border-bottom-left-radius: 14px;
+    border-bottom-right-radius: 14px;
+    border: none;
+    box-shadow: none;
+  }
+  body.notched .island.mode-idle:hover {
+    border: none;
+    box-shadow: none;
+    background: #090b10;
+  }
+
+  /* State widths */
+  .island.mode-idle {
+    width: 248px;
+    border-radius: 20px;
+    cursor: pointer;
+  }
+  .island.mode-idle:hover {
+    border-color: rgba(115, 167, 255, 0.42);
+    box-shadow:
+      0 10px 28px rgba(0, 0, 0, 0.52),
+      0 0 18px rgba(78, 141, 255, 0.2);
+  }
+
+  .island.mode-loading {
+    width: 420px;
+    border-radius: 26px;
+  }
+  .island.mode-peek {
+    width: 536px;
+    border-radius: 26px;
+  }
+  .island.mode-expanded {
+    width: 580px;
+    border-radius: 28px;
+  }
+  body.web-mode .island.mode-expanded {
+    width: 620px;
+  }
+
+  /* Subtle top shimmer line when active */
+  .island::before {
+    content: "";
+    position: absolute;
+    left: 18%;
+    right: 18%;
+    top: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(115, 167, 255, 0.55), transparent);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    pointer-events: none;
+  }
+  .island.mode-loading::before,
+  .island.mode-peek::before,
+  .island.mode-expanded::before {
+    opacity: 1;
+  }
+
+  /* ===== MODE 1: IDLE NOTCH PILL ===== */
+  .idle-bar {
+    display: none;
+    height: 32px;
+    padding: 0 12px;
+    align-items: center;
+    justify-content: space-between;
+    user-select: none;
+  }
+  body.notched .idle-bar {
+    height: var(--notch-h);
+    padding: 0 10px;
+  }
+  .notch-spacer {
+    display: none;
+    flex: 0 0 calc(var(--notch-w) + 14px);
+    height: 1px;
+    pointer-events: none;
+  }
+  body.notched .notch-spacer {
+    display: block;
+  }
+  .island.mode-idle .idle-bar {
+    display: flex;
+  }
+  .idle-left, .idle-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    min-width: 0;
+  }
+  body.notched .idle-left {
+    flex: 1;
+    justify-content: flex-start;
+  }
+  body.notched .idle-right {
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .idle-spark {
+    font-size: 12px;
+    background: linear-gradient(135deg, #60a5fa, #a78bfa);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .idle-label {
+    color: rgba(245, 247, 251, 0.85);
+    letter-spacing: 0.2px;
+  }
+  .idle-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 8px rgba(50, 213, 131, 0.8);
+  }
+  .idle-dot.paused {
+    background: var(--text-3);
+    box-shadow: none;
+  }
+  .idle-dot.unread {
+    background: var(--blue-bright);
+    box-shadow: 0 0 10px rgba(115, 167, 255, 0.95);
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.32); opacity: 0.7; }
+  }
+
+  /* ===== MODE 2: LOADING CAPSULE ===== */
+  .loading-bar {
+    display: none;
+    min-height: 52px;
+    padding: 11px 16px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    user-select: none;
+  }
+  body.notched .loading-bar {
+    padding-top: calc(var(--notch-h) + 8px);
+    padding-bottom: 12px;
+  }
+  .island.mode-loading .loading-bar {
+    display: flex;
+  }
+  .loading-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .orb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: conic-gradient(from 0deg, #4e8dff, #a78bfa, #2dd4bf, #4e8dff);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: spin 1.15s linear infinite;
+    flex-shrink: 0;
+    box-shadow: 0 0 14px rgba(78, 141, 255, 0.45);
+  }
+  .orb::after {
+    content: "✦";
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--island-bg);
+    color: #fff;
+    font-size: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: spin-rev 1.15s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes spin-rev { to { transform: rotate(-360deg); } }
+
+  .loading-copy {
+    min-width: 0;
+  }
+  .loading-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .loading-sub {
+    font-size: 11px;
+    color: var(--text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wave {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    height: 16px;
+    flex-shrink: 0;
+  }
+  .wave i {
+    display: block;
+    width: 2.5px;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--blue-bright);
+    animation: wave 0.9s ease-in-out infinite;
+  }
+  .wave i:nth-child(2) { animation-delay: 0.15s; background: var(--purple); }
+  .wave i:nth-child(3) { animation-delay: 0.3s; background: var(--mint); }
+  .wave i:nth-child(4) { animation-delay: 0.45s; background: var(--blue-bright); }
+  @keyframes wave {
+    0%, 100% { height: 5px; opacity: 0.55; }
+    50% { height: 15px; opacity: 1; }
+  }
+
+  /* ===== MODE 3 & 4: PEEK + EXPANDED CONTENT ===== */
+  .active-wrap {
+    display: none;
+    flex-direction: column;
+    animation: fadeIn 0.22s ease;
+  }
+  .island.mode-peek .active-wrap,
+  .island.mode-expanded .active-wrap {
+    display: flex;
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 11px 14px 8px;
+    user-select: none;
+  }
+  body.notched .header {
+    min-height: calc(var(--notch-h) + 4px);
+    padding: 0 14px;
+    align-items: center;
+  }
+  body.notched .brand {
+    flex: 1;
+    min-width: 0;
+  }
+  body.notched .header-actions {
+    flex: 1;
+    justify-content: flex-end;
+    min-width: 0;
+  }
+  body.notched .peek-body {
+    padding-top: 8px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .spark-badge {
+    width: 20px;
+    height: 20px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #4e8dff, #8b5cf6);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    flex-shrink: 0;
+    box-shadow: 0 2px 10px rgba(78, 141, 255, 0.4);
+  }
+  .brand-title {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-1);
+    white-space: nowrap;
+  }
+  .meta-pill {
+    font-size: 11px;
+    color: var(--text-2);
+    background: var(--island-surface);
+    border: 1px solid var(--island-border-subtle);
+    padding: 1px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 195px;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .engine-btn {
+    border: 1px solid rgba(78, 141, 255, 0.35);
+    background: var(--blue-bg);
+    color: var(--blue-bright);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .engine-btn:hover { background: rgba(78, 141, 255, 0.26); }
+  .engine-btn.codex {
+    border-color: rgba(45, 212, 191, 0.36);
+    background: rgba(45, 212, 191, 0.14);
+    color: #5eead4;
+  }
+
+  .icon-btn {
+    border: none;
+    background: var(--island-surface);
+    color: var(--text-2);
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    transition: background 0.15s, color 0.15s;
+  }
+  .icon-btn:hover {
+    background: var(--island-surface-hover);
+    color: #fff;
+  }
+
+  /* Peek Summary */
+  .peek-body {
+    padding: 2px 15px 12px;
+  }
+  .question-quote {
+    font-size: 11.5px;
+    color: var(--text-3);
+    margin-bottom: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .question-quote strong {
+    color: var(--text-2);
+    font-weight: 500;
+  }
+  .summary-text {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text-1);
+    line-height: 1.48;
+    word-break: break-word;
+  }
+
+  .peek-footer {
+    margin-top: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .compact-stats {
+    font-size: 11px;
+    color: var(--text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .btn-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .btn {
+    border: 1px solid var(--island-border);
+    background: var(--island-surface);
+    color: var(--text-1);
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--island-surface-hover); }
+  .btn.primary {
+    border-color: transparent;
+    background: linear-gradient(135deg, #3b82f6, #6366f1);
+    color: #fff;
+  }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn.subtle {
+    border-color: rgba(78, 141, 255, 0.35);
+    background: var(--blue-bg);
+    color: var(--blue-bright);
+  }
+  .btn.subtle:hover { background: rgba(78, 141, 255, 0.25); }
+
+  /* Expanded Section */
+  .expanded-section {
+    display: none;
+    border-top: 1px solid var(--island-border-subtle);
+    max-height: 410px;
+    overflow-y: auto;
+    padding: 12px 15px 14px;
+  }
+  .island.mode-expanded .expanded-section {
+    display: block;
+  }
+  body.web-mode .expanded-section {
+    max-height: none;
+  }
+
+  /* Custom sleek dark scrollbar */
+  .expanded-section::-webkit-scrollbar { width: 5px; }
+  .expanded-section::-webkit-scrollbar-track { background: transparent; }
+  .expanded-section::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 99px;
+  }
+
+  .ask-box {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  .ask-input {
+    flex: 1;
+    border: 1px solid var(--island-border);
+    border-radius: 11px;
+    padding: 7px 11px;
+    font-size: 12.5px;
+    color: var(--text-1);
+    background: rgba(255, 255, 255, 0.06);
+    outline: none;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .ask-input::placeholder { color: var(--text-3); }
+  .ask-input:focus {
+    border-color: var(--blue);
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 10px;
+    font-size: 11px;
+  }
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--island-border-subtle);
+    background: var(--island-surface);
+    color: var(--text-2);
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.14s;
+  }
+  .chip.active {
+    border-color: rgba(78, 141, 255, 0.42);
+    background: var(--blue-bg);
+    color: var(--blue-bright);
+    font-weight: 500;
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-3);
+  }
+  .dot.on { background: var(--green); box-shadow: 0 0 6px rgba(50, 213, 131, 0.7); }
+
+  .section-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-3);
+    margin: 10px 0 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+
+  .detail-box {
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid var(--island-border-subtle);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 12.5px;
+    line-height: 1.62;
+    color: rgba(245, 247, 251, 0.92);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .reply-box {
+    background: rgba(78, 141, 255, 0.11);
+    border: 1px solid rgba(78, 141, 255, 0.28);
+    border-radius: 12px;
+    padding: 9px 12px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--text-1);
+    white-space: pre-wrap;
+  }
+
+  .source-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .source-item {
+    border: 1px solid var(--island-border-subtle);
+    border-radius: 11px;
+    padding: 8px 10px;
+    background: rgba(255, 255, 255, 0.035);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .source-item:hover {
+    border-color: rgba(115, 167, 255, 0.48);
+    background: rgba(78, 141, 255, 0.09);
+  }
+  .source-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 3px;
+  }
+  .source-title {
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--text-1);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .badge {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .badge.msg { background: rgba(78, 141, 255, 0.2); color: #8ab4ff; }
+  .badge.doc { background: rgba(167, 139, 250, 0.2); color: #c4b5fd; }
+  .badge.local { background: rgba(50, 213, 131, 0.18); color: #6ee7b7; }
+  .badge.cited { background: rgba(251, 191, 36, 0.18); color: #fcd34d; }
+
+  .source-meta {
+    font-size: 10.5px;
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+  .source-snippet {
+    font-size: 11.5px;
+    color: var(--text-2);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .history-strip {
+    margin-top: 11px;
+    padding-top: 9px;
+    border-top: 1px dashed var(--island-border-subtle);
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+  }
+  .hist-pill {
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--island-border-subtle);
+    background: var(--island-surface);
+    color: var(--text-2);
+    cursor: pointer;
+    white-space: nowrap;
+    max-width: 175px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+  .hist-pill.active {
+    border-color: rgba(115, 167, 255, 0.5);
+    color: var(--blue-bright);
+    background: var(--blue-bg);
+  }
+
+  .conf-high { color: var(--green); }
+  .conf-medium { color: var(--blue-bright); }
+  .conf-low { color: var(--amber); }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    background: rgba(30, 34, 44, 0.96);
+    border: 1px solid var(--island-border);
+    color: #fff;
+    padding: 5px 13px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s;
+    z-index: 20;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div id="island" class="island mode-idle">
+    <!-- MODE 1: COLLAPSED DYNAMIC ISLAND (NOTCH PILL) -->
+    <div id="idleBar" class="idle-bar" title="点击展开相关知识灵动岛（⌥⇧K 查剪贴板 · ⌥⇧J 快速提问）">
+      <div class="idle-left">
+        <span class="idle-spark">✦</span>
+        <span id="idleLeftText" class="idle-label">相关知识</span>
+      </div>
+      <div class="notch-spacer" aria-hidden="true"></div>
+      <div class="idle-right">
+        <span id="idleRightText" class="idle-label" style="color:var(--text-3); font-size:11px;">监听中</span>
+        <span id="idleDot" class="idle-dot"></span>
+      </div>
+    </div>
+
+    <!-- MODE 2: LOADING CAPSULE -->
+    <div id="loadingBar" class="loading-bar">
+      <div class="loading-left">
+        <div class="orb"></div>
+        <div class="loading-copy">
+          <div id="loadingTitle" class="loading-title">正在检索相关知识…</div>
+          <div id="loadingSub" class="loading-sub">并发查飞书消息、云文档与本地工作区</div>
+        </div>
+      </div>
+      <div class="wave"><i></i><i></i><i></i><i></i></div>
+    </div>
+
+    <!-- MODE 3 & 4: PEEK & EXPANDED -->
+    <div class="active-wrap">
+      <div class="header">
+        <div class="brand">
+          <span class="spark-badge">✦</span>
+          <span class="brand-title">相关知识</span>
+          <span id="contextPill" class="meta-pill">准备就绪</span>
+        </div>
+        <div class="notch-spacer" aria-hidden="true"></div>
+        <div class="header-actions">
+          <button id="engineBtn" class="engine-btn" title="一键切换 OpenAI API / 本地 Codex CLI">OpenAI API</button>
+          <button id="toggleExpandBtn" class="icon-btn" title="展开/收起详情">⤢</button>
+          <button id="collapseBtn" class="icon-btn" title="收起回灵动岛 (Esc)">⌃</button>
+        </div>
+      </div>
+
+      <div class="peek-body">
+        <div id="questionQuote" class="question-quote" style="display:none;"></div>
+        <div id="summaryText" class="summary-text">收到飞书提问时灵动岛会自动弹出，也可按 ⌥⇧K 查询剪贴板，或展开直接提问。</div>
+        <div class="peek-footer">
+          <div id="listenerBadge" class="compact-stats">● 监听连接中…</div>
+          <div class="btn-group">
+            <button id="copyReplyCompactBtn" class="btn subtle" style="display:none;">复制回复</button>
+            <button id="rerunSwitchBtn" class="btn" style="display:none;">改用Codex</button>
+            <button id="viewDetailBtn" class="btn primary">查看详情</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="expanded-section">
+        <div class="ask-box">
+          <input id="askInput" class="ask-input" type="text" placeholder="输入同事提问或业务关键词，回车即查…" />
+          <button id="askBtn" class="btn primary" style="border-radius:10px; padding:6px 14px;">查询</button>
+        </div>
+
+        <div class="toolbar">
+          <div class="chip-row">
+            <span class="chip active" data-src="feishu_messages">💬 飞书聊天</span>
+            <span class="chip active" data-src="feishu_docs">📄 云文档</span>
+            <span class="chip active" data-src="local_workspace">💻 本地工作区</span>
+          </div>
+          <span id="pollToggleChip" class="chip active" title="开关自动监听飞书新消息">
+            <span id="pollDot" class="dot on"></span>
+            <span id="pollLabel">监听开</span>
+          </span>
+        </div>
+
+        <div id="detailWrap" style="display:none;">
+          <div class="section-label">
+            <span>详细结论</span>
+            <span id="detailMeta" style="font-weight:400; text-transform:none;"></span>
+          </div>
+          <div id="detailText" class="detail-box"></div>
+
+          <div id="replySection" style="display:none;">
+            <div class="section-label">
+              <span>可直接发回飞书的回复草稿</span>
+              <button id="copyReplyBtn" class="btn subtle" style="padding:2px 9px; font-size:11px;">复制回复</button>
+            </div>
+            <div id="replyText" class="reply-box"></div>
+          </div>
+
+          <div class="section-label">
+            <span id="sourcesTitle">出处来源（点击直达）</span>
+          </div>
+          <div id="sourceList" class="source-list"></div>
+        </div>
+
+        <div id="historyStrip" class="history-strip" style="display:none;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+const isNative = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.native);
+if (!isNative) {
+  document.body.classList.add('web-mode');
+}
+
+const state = {
+  mode: isNative ? 'idle' : 'expanded', // 'idle' | 'loading' | 'peek' | 'expanded'
+  notched: false,
+  notchW: 0,
+  notchH: 0,
+  unread: false,
+  config: {
+    backend: 'openai',
+    poll_enabled: true,
+    sources: { feishu_messages: true, feishu_docs: true, local_workspace: true }
+  },
+  listener: {},
+  currentCard: null,
+  history: [],
+};
+
+const el = (id) => document.getElementById(id);
+let shrinkTimer = null;
+
+function nativeSend(msg) {
+  if (isNative) {
+    try { window.webkit.messageHandlers.native.postMessage(msg); } catch (e) {}
+  }
+}
+
+function showToast(text) {
+  const t = el('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => t.classList.remove('show'), 1700);
+}
+
+function targetPanelSize(mode) {
+  if (mode === 'idle') {
+    if (state.notched) {
+      // Exact flush capsule bounds (no shadow -> zero rectangular halo around rounded corners!)
+      return { width: Math.ceil(state.notchW + 176), height: Math.ceil(state.notchH) };
+    }
+    return { width: 304, height: 68 };
+  }
+  // Active modes include 28px transparent margin on left/right/bottom so shadow never clips
+  if (mode === 'loading') {
+    return { width: 476, height: state.notched ? Math.ceil(state.notchH + 92) : 96 };
+  }
+  const rect = el('island').getBoundingClientRect();
+  if (mode === 'peek') {
+    const h = Math.min(300, Math.max(state.notched ? 190 : 160, Math.ceil(rect.height + 32)));
+    return { width: 592, height: h };
+  }
+  const h = Math.min(640, Math.max(310, Math.ceil(rect.height + 32)));
+  return { width: 636, height: h };
+}
+
+function setMode(nextMode, opts = {}) {
+  const prevMode = state.mode;
+  state.mode = nextMode;
+  document.body.classList.toggle('state-idle', nextMode === 'idle');
+  if (nextMode === 'peek' || nextMode === 'expanded') {
+    state.unread = false;
+  }
+
+  const island = el('island');
+  const order = { idle: 0, loading: 1, peek: 2, expanded: 3 };
+  const growing = (order[nextMode] || 0) >= (order[prevMode] || 0);
+
+  clearTimeout(shrinkTimer);
+
+  // If growing, expand transparent NSPanel FIRST so CSS spring has full room with zero clipping
+  if (isNative && growing) {
+    const initialSize = nextMode === 'expanded'
+      ? { width: 636, height: 640 }
+      : (nextMode === 'peek' ? { width: 592, height: 260 } : targetPanelSize(nextMode));
+    nativeSend({ type: 'setIslandFrame', width: initialSize.width, height: initialSize.height, mode: nextMode, activate: !!opts.activate });
+  }
+
+  island.classList.remove('mode-idle', 'mode-loading', 'mode-peek', 'mode-expanded');
+  island.classList.add('mode-' + nextMode);
+
+  el('viewDetailBtn').textContent = nextMode === 'expanded' ? '收起详情' : '查看详情';
+  el('toggleExpandBtn').textContent = nextMode === 'expanded' ? '⤡' : '⤢';
+  renderIdlePill();
+
+  if (isNative) {
+    if (growing) {
+      // Refine exact height once content layout settles
+      setTimeout(() => {
+        if (state.mode !== nextMode) return;
+        const exact = targetPanelSize(nextMode);
+        nativeSend({ type: 'setIslandFrame', width: exact.width, height: exact.height, mode: nextMode, activate: !!opts.activate });
+      }, nextMode === 'expanded' ? 60 : 40);
+    } else {
+      // Wait for CSS spring collapse to finish BEFORE shrinking panel bounds
+      shrinkTimer = setTimeout(() => {
+        if (state.mode !== nextMode) return;
+        const exact = targetPanelSize(nextMode);
+        nativeSend({ type: 'setIslandFrame', width: exact.width, height: exact.height, mode: nextMode, activate: false });
+      }, 300);
+    }
+  }
+
+  if (opts.focusInput && nextMode === 'expanded') {
+    nativeSend({ type: 'focusInput' });
+    setTimeout(() => el('askInput').focus(), 80);
+  }
+}
+
+function renderIdlePill() {
+  const dot = el('idleDot');
+  const rightTxt = el('idleRightText');
+  const pollOn = state.config.poll_enabled !== false;
+  dot.classList.remove('paused', 'unread');
+  if (state.unread) {
+    dot.classList.add('unread');
+    el('idleLeftText').textContent = '相关知识';
+    if (rightTxt) rightTxt.textContent = '有新结果';
+  } else if (!pollOn) {
+    dot.classList.add('paused');
+    el('idleLeftText').textContent = '相关知识';
+    if (rightTxt) rightTxt.textContent = '已暂停';
+  } else {
+    el('idleLeftText').textContent = '相关知识';
+    if (rightTxt) rightTxt.textContent = '监听中';
+  }
+}
+
+function renderStatus() {
+  const cfg = state.config || {};
+  const backend = cfg.backend || 'openai';
+  const engineBtn = el('engineBtn');
+  engineBtn.textContent = backend === 'codex' ? 'Codex CLI' : `OpenAI (${cfg.openai_model || 'API'})`;
+  engineBtn.classList.toggle('codex', backend === 'codex');
+
+  const srcs = cfg.sources || {};
+  document.querySelectorAll('.chip[data-src]').forEach(chip => {
+    const key = chip.getAttribute('data-src');
+    chip.classList.toggle('active', srcs[key] !== false);
+  });
+
+  const pollOn = cfg.poll_enabled !== false;
+  el('pollToggleChip').classList.toggle('active', pollOn);
+  el('pollDot').classList.toggle('on', pollOn);
+  el('pollLabel').textContent = pollOn ? '监听开' : '监听停';
+  renderIdlePill();
+
+  const ls = state.listener || {};
+  if (!state.currentCard) {
+    if (!pollOn) {
+      el('listenerBadge').textContent = '⏸ 监听已暂停 · ⌥⇧K 可随时查';
+    } else if (ls.last_error) {
+      el('listenerBadge').textContent = `⚠ ${ls.last_error.slice(0, 26)}`;
+    } else if (ls.seeded) {
+      el('listenerBadge').textContent = `● 监听 ${ls.monitored_chats || 0} 个会话 · ${ls.last_poll_at || ''}`;
+    } else {
+      el('listenerBadge').textContent = '● 正在连接飞书…';
+    }
+  }
+
+  nativeSend({ type: 'syncMenuState', backend, poll_enabled: pollOn });
+}
+
+function copyText(text) {
+  if (!text) return;
+  if (isNative) {
+    nativeSend({ type: 'copyText', text });
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+  showToast('已复制到剪贴板 ✓');
+}
+
+function openSourceUrl(url) {
+  if (!url) return;
+  if (isNative) {
+    nativeSend({ type: 'openLink', url });
+  } else {
+    fetch('/api/open-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    }).catch(() => {});
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderCard(card) {
+  state.currentCard = card;
+  const sender = card.sender_name || '手动查询';
+  const chat = card.chat_name ? ` · ${card.chat_name}` : '';
+  el('contextPill').textContent = `${sender}${chat}`;
+
+  el('questionQuote').style.display = 'block';
+  el('questionQuote').innerHTML = `<strong>问：</strong>${escapeHtml(card.question || '')}`;
+  el('summaryText').textContent = card.one_line_summary || '已完成检索';
+
+  const counts = card.all_sources_count || {};
+  const llm = card.llm || {};
+  const sec = ((card.total_ms || 0) / 1000).toFixed(1);
+  el('listenerBadge').textContent = `命中 消息${counts.messages || 0} · 文档${counts.docs || 0} · 本地${counts.local || 0} · ${sec}s`;
+
+  el('copyReplyCompactBtn').style.display = card.suggested_reply ? 'inline-block' : 'none';
+  el('rerunSwitchBtn').style.display = 'inline-block';
+  const otherName = (llm.backend === 'codex') ? 'OpenAI' : 'Codex';
+  el('rerunSwitchBtn').textContent = `改用${otherName}`;
+
+  el('detailWrap').style.display = 'block';
+  el('detailText').textContent = card.detailed_answer || '';
+
+  const confMap = { high: ['高置信', 'conf-high'], medium: ['中置信', 'conf-medium'], low: ['待补充', 'conf-low'] };
+  const [confLabel, confCls] = confMap[card.confidence] || confMap.medium;
+  el('detailMeta').innerHTML = `<span class="${confCls}">${confLabel}</span> · ${escapeHtml(llm.backend || '')}/${escapeHtml(llm.model || '')} · ${sec}s`;
+
+  if (card.suggested_reply) {
+    el('replySection').style.display = 'block';
+    el('replyText').textContent = card.suggested_reply;
+  } else {
+    el('replySection').style.display = 'none';
+  }
+
+  const list = el('sourceList');
+  list.innerHTML = '';
+  const sources = card.sources || [];
+  el('sourcesTitle').textContent = `出处来源（${sources.length} 条，点击直达）`;
+  if (!sources.length) {
+    list.innerHTML = '<div style="font-size:12px; color:var(--text-3);">本次没有可跳转的命中来源。</div>';
+  } else {
+    sources.forEach(s => {
+      const div = document.createElement('div');
+      div.className = 'source-item';
+      const typeMap = {
+        feishu_message: ['消息', 'msg'],
+        feishu_doc: [s.doc_type || '文档', 'doc'],
+        local_file: ['本地', 'local'],
+      };
+      const [tLabel, tCls] = typeMap[s.source_type] || ['资料', 'msg'];
+      const citedTag = s.cited ? '<span class="badge cited">已引用</span>' : '';
+      div.innerHTML = `
+        <div class="source-head">
+          <div class="source-title">
+            <span class="badge ${tCls}">${escapeHtml(s.source_id || '')} · ${escapeHtml(tLabel)}</span>
+            ${citedTag}
+            <span>${escapeHtml(s.title || '')}</span>
+          </div>
+          <div class="source-meta">${escapeHtml(s.sender || '')} ${escapeHtml(s.time || '')}</div>
+        </div>
+        <div class="source-snippet">${escapeHtml(s.snippet || '')}</div>
+      `;
+      div.addEventListener('click', () => openSourceUrl(s.url));
+      list.appendChild(div);
+    });
+  }
+
+  if (state.mode === 'peek' || state.mode === 'expanded') {
+    setMode(state.mode);
+  }
+}
+
+function renderLoading(info) {
+  const sender = info.sender_name || '新提问';
+  const engineLabel = info.backend === 'codex' ? 'Codex CLI' : 'OpenAI API';
+  el('loadingTitle').textContent = `${sender}：${(info.question || '').slice(0, 26)}`;
+  el('loadingSub').textContent = `正在并行检索飞书消息、云文档与本地工作区（${engineLabel}）…`;
+}
+
+function renderHistory() {
+  const strip = el('historyStrip');
+  if (!state.history.length) {
+    strip.style.display = 'none';
+    return;
+  }
+  strip.style.display = 'flex';
+  strip.innerHTML = '';
+  state.history.slice(0, 8).forEach(item => {
+    const pill = document.createElement('button');
+    pill.className = 'hist-pill' + (state.currentCard && state.currentCard.id === item.id ? ' active' : '');
+    pill.textContent = item.question || '历史记录';
+    pill.title = `${item.created_at || ''} · ${item.question || ''}`;
+    pill.addEventListener('click', () => {
+      renderCard(item);
+      renderHistory();
+    });
+    strip.appendChild(pill);
+  });
+}
+
+async function postConfig(updates) {
+  const res = await fetch('/api/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(updates),
+  });
+  const data = await res.json();
+  if (data.ok && data.status) {
+    state.config = data.status.config;
+    state.listener = data.status.listener || state.listener;
+    renderStatus();
+  }
+}
+
+async function triggerQuery(question, opts = {}) {
+  const q = (question || '').trim();
+  if (!q) return;
+  el('askInput').value = q;
+  await fetch('/api/query', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      question: q,
+      sender_name: opts.sender_name || '手动查询',
+      chat_name: opts.chat_name || '',
+      backend: opts.backend || undefined,
+      trigger: opts.trigger || 'manual',
+      async: true,
+    }),
+  });
+}
+
+async function loadInitial() {
+  try {
+    const [stRes, hiRes] = await Promise.all([fetch('/api/status'), fetch('/api/history')]);
+    const st = await stRes.json();
+    if (st.ok) {
+      state.config = st.config || state.config;
+      state.listener = st.listener || {};
+      renderStatus();
+      if (st.latest_card) {
+        renderCard(st.latest_card);
+      }
+    }
+    const hi = await hiRes.json();
+    if (hi.ok && Array.isArray(hi.items)) {
+      state.history = hi.items;
+      renderHistory();
+    }
+  } catch (e) {}
+  setMode(state.mode);
+}
+
+function connectSSE() {
+  const es = new EventSource('/api/events');
+  es.addEventListener('status', (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      state.config = data.config || state.config;
+      state.listener = data.listener || state.listener;
+      renderStatus();
+    } catch (e) {}
+  });
+  es.addEventListener('listener_status', (ev) => {
+    try {
+      state.listener = JSON.parse(ev.data);
+      renderStatus();
+    } catch (e) {}
+  });
+  es.addEventListener('card_loading', (ev) => {
+    try {
+      const info = JSON.parse(ev.data);
+      renderLoading(info);
+      if (info.auto_popup !== false) {
+        setMode('loading', { activate: false });
+      }
+    } catch (e) {}
+  });
+  es.addEventListener('card_ready', (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      const card = data.card;
+      if (card) {
+        state.history = [card, ...state.history.filter(x => x.id !== card.id)].slice(0, 20);
+        renderCard(card);
+        renderHistory();
+        if (data.auto_popup !== false) {
+          setMode(state.mode === 'expanded' ? 'expanded' : 'peek', { activate: false });
+        } else {
+          state.unread = true;
+          renderIdlePill();
+        }
+      }
+    } catch (e) {}
+  });
+  es.onerror = () => {
+    es.close();
+    setTimeout(connectSSE, 2500);
+  };
+}
+
+// Exposed hooks for Swift Dynamic Island shell
+window.__fka = {
+  applyNotchMetrics: (w, h) => {
+    const notched = Number(h) > 0;
+    state.notched = notched;
+    state.notchW = Number(w) || 0;
+    state.notchH = Number(h) || 0;
+    document.documentElement.style.setProperty('--notch-w', `${state.notchW}px`);
+    document.documentElement.style.setProperty('--notch-h', `${state.notchH}px`);
+    document.body.classList.toggle('notched', notched);
+  },
+  setNotch: (w, h) => {
+    window.__fka.applyNotchMetrics(w, h);
+    if (isNative) {
+      const exact = targetPanelSize(state.mode);
+      nativeSend({ type: 'setIslandFrame', width: exact.width, height: exact.height, mode: state.mode, activate: false });
+    }
+  },
+  openQuickAsk: () => {
+    setMode('expanded', { activate: true, focusInput: true });
+  },
+  toggleIsland: () => {
+    if (state.mode === 'idle') {
+      setMode(state.currentCard ? 'peek' : 'expanded', { activate: !state.currentCard, focusInput: !state.currentCard });
+    } else {
+      setMode('idle');
+    }
+  },
+  collapseIsland: () => {
+    setMode('idle');
+  },
+  queryClipboard: (text) => {
+    if (!text || !text.trim()) {
+      setMode('expanded', { activate: true, focusInput: true });
+      showToast('剪贴板为空，请直接输入问题');
+      return;
+    }
+    triggerQuery(text.trim(), { sender_name: '剪贴板查询', trigger: 'hotkey_clipboard' });
+  },
+  switchBackend: async (target) => {
+    await postConfig({ backend: target });
+    showToast(`已切换为 ${target === 'codex' ? '本地 Codex CLI' : 'OpenAI API'}`);
+  },
+  togglePoll: async () => {
+    const next = state.config.poll_enabled === false;
+    await postConfig({ poll_enabled: next });
+    showToast(next ? '已开启自动监听飞书新消息' : '已暂停自动监听');
+  },
+  showLatest: () => {
+    if (state.currentCard) {
+      renderCard(state.currentCard);
+      setMode('peek', { activate: false });
+    } else {
+      setMode('expanded', { activate: true, focusInput: true });
+    }
+  },
+};
+
+// Click on collapsed Dynamic Island pill -> pop open smoothly!
+el('idleBar').addEventListener('click', () => {
+  if (state.currentCard) {
+    setMode('peek', { activate: false });
+  } else {
+    setMode('expanded', { activate: true, focusInput: true });
+  }
+});
+
+el('viewDetailBtn').addEventListener('click', () => {
+  setMode(state.mode === 'expanded' ? 'peek' : 'expanded', { activate: state.mode !== 'expanded' });
+});
+el('toggleExpandBtn').addEventListener('click', () => {
+  setMode(state.mode === 'expanded' ? 'peek' : 'expanded', { activate: state.mode !== 'expanded' });
+});
+el('collapseBtn').addEventListener('click', () => {
+  if (isNative) setMode('idle');
+});
+
+el('copyReplyCompactBtn').addEventListener('click', () => copyText(state.currentCard && state.currentCard.suggested_reply));
+el('copyReplyBtn').addEventListener('click', () => copyText(state.currentCard && state.currentCard.suggested_reply));
+
+el('engineBtn').addEventListener('click', async () => {
+  const next = state.config.backend === 'codex' ? 'openai' : 'codex';
+  await postConfig({ backend: next });
+  showToast(`已切换为 ${next === 'codex' ? '本地 Codex CLI' : 'OpenAI API'}`);
+});
+
+el('rerunSwitchBtn').addEventListener('click', async () => {
+  if (!state.currentCard) return;
+  const cur = (state.currentCard.llm && state.currentCard.llm.backend) || state.config.backend;
+  const next = cur === 'codex' ? 'openai' : 'codex';
+  await postConfig({ backend: next });
+  await triggerQuery(state.currentCard.question, {
+    sender_name: state.currentCard.sender_name,
+    chat_name: state.currentCard.chat_name,
+    backend: next,
+    trigger: 'rerun',
+  });
+});
+
+el('askBtn').addEventListener('click', () => triggerQuery(el('askInput').value));
+el('askInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') triggerQuery(el('askInput').value);
+});
+el('askInput').addEventListener('mousedown', () => nativeSend({ type: 'focusInput' }));
+
+document.querySelectorAll('.chip[data-src]').forEach(chip => {
+  chip.addEventListener('click', async () => {
+    const key = chip.getAttribute('data-src');
+    const current = (state.config.sources || {})[key] !== false;
+    await postConfig({ sources: { [key]: !current } });
+  });
+});
+
+el('pollToggleChip').addEventListener('click', () => window.__fka.togglePoll());
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isNative) setMode('idle');
+});
+
+loadInitial();
+connectSSE();
+</script>
+</body>
+</html>
