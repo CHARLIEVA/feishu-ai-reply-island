@@ -2,13 +2,15 @@
 
 ## 1. 检查本机依赖
 
+DMG 安装的 App 自带 Python。使用飞书功能需要安装 `lark-cli`，从源码运行时还需检查 Python 和 Swift。
+
 ```sh
 python3 --version
 command -v swiftc
 command -v lark-cli
 ```
 
-需要 Python 3.10 或以上版本。找不到 `swiftc` 时，运行 `xcode-select --install` 并完成安装。
+从源码运行需要 Python 3.10 或以上版本。找不到 `swiftc` 时，运行 `xcode-select --install` 并完成安装。
 
 ## 2. 登录自己的飞书账号
 
@@ -24,16 +26,14 @@ lark-cli im +chat-list --as user --types p2p,group --sort active_time --page-siz
 
 ## 3. 选择模型
 
-- **OpenAI API**：设置环境变量 `OPENAI_API_KEY`，或写入本机 `~/.config/feishu-knowledge-assistant/.env`，并将文件权限设为 `0600`。可通过 `OPENAI_BASE_URL` 指定支持 Responses API 和 JSON Schema 的兼容端点。
-- **Codex CLI**：执行 `codex --version` 确认工具可用，并完成本机登录。可从灵动岛菜单切换到 Codex，或在配置文件中设置 `"backend": "codex"`。
+在桌面控制台打开「模型与密钥」。
 
-用户自行在本机配置凭据。使用 AI 助手时，把配置文件路径和所选引擎告诉它即可。
+- **OpenAI API** 输入 API 地址、模型 ID 和 Key，测试通过后保存。Key 保存在 macOS 钥匙串。自定义端点需支持 Responses API 和 JSON Schema。
+- **Codex CLI** 使用已安装并登录的本机 Codex。需要时指定模型，留空使用 CLI 默认值。
 
 ## 4. 启动并试用
 
-```sh
-./start.command
-```
+在「应用程序」双击已安装的 App。从源码运行时执行 `./start.command`，再从菜单栏的 ✦ 打开控制台。
 
 在控制台或按 `⌥⇧J` 输入一条你已有权限查询的测试问题。找到资料后，卡片会显示摘要、出处和可复制的回复。也可以复制一条消息，再按 `⌥⇧K` 查询。
 

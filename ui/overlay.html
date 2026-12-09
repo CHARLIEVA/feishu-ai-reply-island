@@ -58,13 +58,10 @@
     display: flex;
     justify-content: center;
     align-items: flex-start;
-    padding: 6px 28px 28px;
+    padding: 6px 0 28px;
   }
   body.notched .stage {
-    padding: 0 28px 28px;
-  }
-  body.notched.state-idle .stage {
-    padding: 0;
+    padding: 0 0 28px;
   }
   body.web-mode .stage {
     padding: 0;
@@ -72,6 +69,13 @@
 
   /* The Dynamic Island Capsule */
   .island {
+    --idle-width: 248px;
+    --idle-height: 34px;
+    --loading-width: 420px;
+    --peek-width: 536px;
+    --expanded-width: 580px;
+    --island-motion-duration: 310ms;
+    --island-ease: cubic-bezier(0.3, 0, 0.15, 1);
     position: relative;
     background: var(--island-bg);
     color: var(--text-1);
@@ -93,6 +97,8 @@
 
   /* Flush-to-notch silhouette on MacBook notched screens */
   body.notched .island {
+    --idle-width: calc(var(--notch-w) + 176px);
+    --idle-height: var(--notch-h);
     background: #000000;
     border-top: none;
     border-top-left-radius: 0;
@@ -102,7 +108,6 @@
       0 2px 8px rgba(0, 0, 0, 0.3);
   }
   body.notched .island.mode-idle {
-    width: calc(var(--notch-w) + 176px);
     border-bottom-left-radius: 14px;
     border-bottom-right-radius: 14px;
     border: none;
@@ -116,7 +121,8 @@
 
   /* State widths */
   .island.mode-idle {
-    width: 248px;
+    --island-motion-duration: 245ms;
+    width: var(--idle-width);
     border-radius: 20px;
     cursor: pointer;
   }
@@ -128,15 +134,15 @@
   }
 
   .island.mode-loading {
-    width: 420px;
+    width: var(--loading-width);
     border-radius: 26px;
   }
   .island.mode-peek {
-    width: 536px;
+    width: var(--peek-width);
     border-radius: 26px;
   }
   .island.mode-expanded {
-    width: 580px;
+    width: var(--expanded-width);
     border-radius: 28px;
   }
   body.web-mode .island.mode-expanded {
@@ -168,7 +174,7 @@
     height: 32px;
     padding: 0 12px;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     user-select: none;
   }
   body.notched .idle-bar {
@@ -187,7 +193,7 @@
   .island.mode-idle .idle-bar {
     display: flex;
   }
-  .idle-left, .idle-right {
+  .island-title, .idle-right {
     display: flex;
     align-items: center;
     gap: 5px;
@@ -195,10 +201,7 @@
     font-weight: 500;
     min-width: 0;
   }
-  body.notched .idle-left {
-    flex: 1;
-    justify-content: flex-start;
-  }
+  .island-title { display: none; }
   body.notched .idle-right {
     flex: 1;
     justify-content: flex-end;
@@ -227,11 +230,6 @@
   .idle-dot.unread {
     background: var(--blue-bright);
     box-shadow: 0 0 10px rgba(115, 167, 255, 0.95);
-    animation: pulse 1.6s ease-in-out infinite;
-  }
-  @keyframes pulse {
-    0%, 100% { transform: scale(1); opacity: 1; }
-    50% { transform: scale(1.32); opacity: 0.7; }
   }
 
   /* ===== MODE 2: LOADING CAPSULE ===== */
@@ -756,18 +754,101 @@
     z-index: 20;
   }
   .toast.show { opacity: 1; }
+  body:not(.web-mode) .toast {
+    bottom: calc(100% - var(--panel-height, 64px) + 14px);
+  }
+
+  /* Keep one silhouette while independently sized content layers fade across it. */
+  body:not(.web-mode) .island {
+    height: var(--island-height, var(--idle-height));
+    flex-shrink: 0;
+    will-change: auto;
+    transition:
+      width var(--island-motion-duration) var(--island-ease),
+      height var(--island-motion-duration) var(--island-ease),
+      border-radius var(--island-motion-duration) var(--island-ease),
+      box-shadow 180ms ease,
+      border-color 180ms ease,
+      background-color 180ms ease;
+  }
+  body.notched:not(.web-mode) .island.mode-idle {
+    box-shadow: 0 12px 24px transparent, 0 2px 8px transparent;
+  }
+  body:not(.web-mode) .island:not(.mode-loading) > .island-title {
+    position: absolute;
+    top: 0;
+    left: 12px;
+    height: var(--idle-height);
+    display: flex;
+    z-index: 1;
+    pointer-events: none;
+    user-select: none;
+  }
+  body.notched:not(.web-mode) .island:not(.mode-loading) > .island-title { left: 10px; }
+  body:not(.web-mode) .brand > :is(.spark-badge, .brand-title) { visibility: hidden; }
+
+  body:not(.web-mode) .island > :is(.idle-bar, .loading-bar, .active-wrap) {
+    --layer-enter-delay: 175ms;
+    position: absolute;
+    top: 0;
+    left: 50%;
+    display: flex;
+    transform: translateX(-50%);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    animation: none;
+    transition: opacity 50ms ease-out, visibility 0ms linear 50ms;
+  }
+  body:not(.web-mode) .island > .idle-bar {
+    --layer-enter-delay: 95ms;
+    width: calc(var(--idle-width) - 2px);
+    transition: opacity 90ms ease 35ms, visibility 0ms linear 125ms;
+  }
+  body.notched:not(.web-mode) .island > .idle-bar { width: var(--idle-width); }
+  body:not(.web-mode) .island > .loading-bar { width: calc(var(--loading-width) - 2px); }
+  body:not(.web-mode) .island > .active-wrap { width: calc(var(--peek-width) - 2px); }
+  body:not(.web-mode) .island.mode-expanded > .active-wrap { width: calc(var(--expanded-width) - 2px); }
+
+  body:not(.web-mode) :is(
+    .island.mode-idle > .idle-bar,
+    .island.mode-loading > .loading-bar,
+    .island:is(.mode-peek, .mode-expanded) > .active-wrap
+  ) {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 110ms ease var(--layer-enter-delay);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    body:not(.web-mode) .island {
+      --island-motion-duration: 0ms;
+      transition: none;
+    }
+    body:not(.web-mode) .island::before { transition: none; }
+    body:not(.web-mode) .island > :is(.idle-bar, .loading-bar, .active-wrap) {
+      transition: none;
+    }
+    body:not(.web-mode) :is(
+      .island.mode-idle > .idle-bar,
+      .island.mode-loading > .loading-bar,
+      .island:is(.mode-peek, .mode-expanded) > .active-wrap
+    ) {
+      transition: opacity 90ms ease;
+    }
+  }
 </style>
 </head>
 <body>
 <div class="stage">
   <div id="island" class="island mode-idle">
+    <div class="island-title">
+      <span class="idle-spark" aria-hidden="true">✦</span>
+      <span class="idle-label">相关知识</span>
+    </div>
     <!-- MODE 1: COLLAPSED DYNAMIC ISLAND (NOTCH PILL) -->
     <div id="idleBar" class="idle-bar" title="点击展开相关知识灵动岛（⌥⇧K 查剪贴板 · ⌥⇧J 快速提问）">
-      <div class="idle-left">
-        <span class="idle-spark">✦</span>
-        <span id="idleLeftText" class="idle-label">相关知识</span>
-      </div>
-      <div class="notch-spacer" aria-hidden="true"></div>
       <div class="idle-right">
         <span id="idleRightText" class="idle-label" style="color:var(--text-3); font-size:11px;">监听中</span>
         <span id="idleDot" class="idle-dot"></span>
@@ -869,6 +950,7 @@ if (!isNative) {
 
 const state = {
   mode: isNative ? 'idle' : 'expanded', // 'idle' | 'loading' | 'peek' | 'expanded'
+  isHoverOpen: false,
   notched: false,
   notchW: 0,
   notchH: 0,
@@ -884,7 +966,11 @@ const state = {
 };
 
 const el = (id) => document.getElementById(id);
-let shrinkTimer = null;
+let panelSize = { width: 0, height: 0 };
+let panelResizeTimer = null;
+let hoverTimer = null;
+let isPointerInsideIsland = false;
+let pointerPosition = { x: -1, y: -1 };
 
 function nativeSend(msg) {
   if (isNative) {
@@ -900,49 +986,51 @@ function showToast(text) {
   showToast._timer = setTimeout(() => t.classList.remove('show'), 1700);
 }
 
-function targetPanelSize(mode) {
-  if (mode === 'idle') {
-    if (state.notched) {
-      // Exact flush capsule bounds (no shadow -> zero rectangular halo around rounded corners!)
-      return { width: Math.ceil(state.notchW + 176), height: Math.ceil(state.notchH) };
-    }
-    return { width: 304, height: 68 };
+function setNativePanelFrame(size, mode, opts = {}) {
+  panelSize = size;
+  document.body.style.setProperty('--panel-height', `${size.height}px`);
+  nativeSend({
+    type: 'setIslandFrame', ...size, mode, activate: !!opts.activate, trigger: opts.trigger || '',
+  });
+}
+
+function resizeNativeIsland(island, mode, opts) {
+  const content = mode === 'idle' ? el('idleBar')
+    : mode === 'loading' ? el('loadingBar') : island.querySelector('.active-wrap');
+  const flushIdle = state.notched && mode === 'idle';
+  const borderHeight = state.notched ? 1 : 2;
+  const height = content.offsetHeight + (flushIdle ? 0 : borderHeight);
+  island.style.setProperty('--island-height', `${height}px`);
+
+  const target = {
+    width: content.offsetWidth + (flushIdle ? 0 : 58),
+    height: height + (flushIdle ? 0 : state.notched ? 28 : 34),
+  };
+  const duration = parseFloat(getComputedStyle(island).getPropertyValue('--island-motion-duration'));
+  // The underlying window must fit both ends until the visible silhouette finishes shrinking.
+  const reserved = duration > 0 ? {
+    width: Math.max(panelSize.width, target.width),
+    height: Math.max(panelSize.height, target.height),
+  } : target;
+  clearTimeout(panelResizeTimer);
+  setNativePanelFrame(reserved, mode, opts);
+  if (reserved.width !== target.width || reserved.height !== target.height) {
+    panelResizeTimer = setTimeout(() => {
+      setNativePanelFrame(target, mode);
+    }, duration + 32);
   }
-  // Active modes include 28px transparent margin on left/right/bottom so shadow never clips
-  if (mode === 'loading') {
-    return { width: 476, height: state.notched ? Math.ceil(state.notchH + 92) : 96 };
-  }
-  const rect = el('island').getBoundingClientRect();
-  if (mode === 'peek') {
-    const h = Math.min(300, Math.max(state.notched ? 190 : 160, Math.ceil(rect.height + 32)));
-    return { width: 592, height: h };
-  }
-  const h = Math.min(640, Math.max(310, Math.ceil(rect.height + 32)));
-  return { width: 636, height: h };
 }
 
 function setMode(nextMode, opts = {}) {
-  const prevMode = state.mode;
   state.mode = nextMode;
-  document.body.classList.toggle('state-idle', nextMode === 'idle');
+  if (nextMode !== 'peek' || opts.activate) {
+    state.isHoverOpen = false;
+  }
   if (nextMode === 'peek' || nextMode === 'expanded') {
     state.unread = false;
   }
 
   const island = el('island');
-  const order = { idle: 0, loading: 1, peek: 2, expanded: 3 };
-  const growing = (order[nextMode] || 0) >= (order[prevMode] || 0);
-
-  clearTimeout(shrinkTimer);
-
-  // If growing, expand transparent NSPanel FIRST so CSS spring has full room with zero clipping
-  if (isNative && growing) {
-    const initialSize = nextMode === 'expanded'
-      ? { width: 636, height: 640 }
-      : (nextMode === 'peek' ? { width: 592, height: 260 } : targetPanelSize(nextMode));
-    nativeSend({ type: 'setIslandFrame', width: initialSize.width, height: initialSize.height, mode: nextMode, activate: !!opts.activate });
-  }
-
   island.classList.remove('mode-idle', 'mode-loading', 'mode-peek', 'mode-expanded');
   island.classList.add('mode-' + nextMode);
 
@@ -951,21 +1039,7 @@ function setMode(nextMode, opts = {}) {
   renderIdlePill();
 
   if (isNative) {
-    if (growing) {
-      // Refine exact height once content layout settles
-      setTimeout(() => {
-        if (state.mode !== nextMode) return;
-        const exact = targetPanelSize(nextMode);
-        nativeSend({ type: 'setIslandFrame', width: exact.width, height: exact.height, mode: nextMode, activate: !!opts.activate });
-      }, nextMode === 'expanded' ? 60 : 40);
-    } else {
-      // Wait for CSS spring collapse to finish BEFORE shrinking panel bounds
-      shrinkTimer = setTimeout(() => {
-        if (state.mode !== nextMode) return;
-        const exact = targetPanelSize(nextMode);
-        nativeSend({ type: 'setIslandFrame', width: exact.width, height: exact.height, mode: nextMode, activate: false });
-      }, 300);
-    }
+    resizeNativeIsland(island, nextMode, opts);
   }
 
   if (opts.focusInput && nextMode === 'expanded') {
@@ -981,14 +1055,11 @@ function renderIdlePill() {
   dot.classList.remove('paused', 'unread');
   if (state.unread) {
     dot.classList.add('unread');
-    el('idleLeftText').textContent = '相关知识';
     if (rightTxt) rightTxt.textContent = '有新结果';
   } else if (!pollOn) {
     dot.classList.add('paused');
-    el('idleLeftText').textContent = '相关知识';
     if (rightTxt) rightTxt.textContent = '已暂停';
   } else {
-    el('idleLeftText').textContent = '相关知识';
     if (rightTxt) rightTxt.textContent = '监听中';
   }
 }
@@ -1025,7 +1096,8 @@ function renderStatus() {
     }
   }
 
-  nativeSend({ type: 'syncMenuState', backend, poll_enabled: pollOn });
+  if (cfg.hover_summary === false && state.isHoverOpen) setMode('idle');
+  nativeSend({ type: 'syncMenuState', backend, poll_enabled: pollOn, screen_preference: cfg.screen_preference });
 }
 
 function copyText(text) {
@@ -1262,6 +1334,39 @@ function connectSSE() {
 
 // Exposed hooks for Swift Dynamic Island shell
 window.__fka = {
+  updatePointer: (x, y) => {
+    if (!isNative) return;
+    pointerPosition = { x, y };
+    const island = el('island');
+    let isInside = island.contains(document.elementFromPoint(x, y));
+    if (!isInside && state.isHoverOpen && x >= 0 && y >= 0) {
+      const bounds = island.getBoundingClientRect();
+      const edgeTolerance = 6;
+      isInside = x >= bounds.left - edgeTolerance && x <= bounds.right + edgeTolerance &&
+        y >= bounds.top - edgeTolerance && y <= bounds.bottom + edgeTolerance;
+    }
+    if (isInside === isPointerInsideIsland) return;
+    isPointerInsideIsland = isInside;
+    clearTimeout(hoverTimer);
+
+    if (isInside && state.mode === 'idle' && state.config.hover_summary !== false) {
+      hoverTimer = setTimeout(() => {
+        if (state.mode !== 'idle' || state.config.hover_summary === false) return;
+        const { x, y } = pointerPosition;
+        if (!island.contains(document.elementFromPoint(x, y))) {
+          isPointerInsideIsland = false;
+          return;
+        }
+        state.isHoverOpen = true;
+        setMode('peek', { trigger: 'hover' });
+      }, 120);
+    } else if (!isInside && state.isHoverOpen) {
+      hoverTimer = setTimeout(() => {
+        if (state.isHoverOpen) setMode('idle', { trigger: 'hover' });
+      }, 160);
+    }
+  },
+  setScreenPreference: (screen_preference) => postConfig({ screen_preference }),
   applyNotchMetrics: (w, h) => {
     const notched = Number(h) > 0;
     state.notched = notched;
@@ -1274,8 +1379,7 @@ window.__fka = {
   setNotch: (w, h) => {
     window.__fka.applyNotchMetrics(w, h);
     if (isNative) {
-      const exact = targetPanelSize(state.mode);
-      nativeSend({ type: 'setIslandFrame', width: exact.width, height: exact.height, mode: state.mode, activate: false });
+      resizeNativeIsland(el('island'), state.mode, {});
     }
   },
   openQuickAsk: () => {

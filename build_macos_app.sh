@@ -2,13 +2,15 @@
 set -euo pipefail
 
 ROOT_DIR="${0:A:h}"
-APP_DIR="$ROOT_DIR/FeishuKnowledgeOverlay.app"
+APP_DIR="${1:-$ROOT_DIR/FeishuKnowledgeOverlay.app}"
+VERSION="$(<"$ROOT_DIR/VERSION")"
+ARCH="$(uname -m)"
 MACOS_DIR="$APP_DIR/Contents/MacOS"
 SRC="$ROOT_DIR/macos_app/FeishuKnowledgeOverlay.swift"
 
 mkdir -p "$MACOS_DIR"
 
-cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
+cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -26,7 +28,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>$VERSION</string>
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>LSMinimumSystemVersion</key>
@@ -45,6 +47,7 @@ PLIST
 echo "Compiling native macOS overlay app..."
 swiftc \
   -O \
+  -target "$ARCH-apple-macos13.0" \
   -framework AppKit \
   -framework WebKit \
   -framework Carbon \

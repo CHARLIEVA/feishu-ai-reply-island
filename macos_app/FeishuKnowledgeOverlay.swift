@@ -2,7 +2,11 @@ import AppKit
 import Carbon
 import CoreGraphics
 import Foundation
+import OSLog
+import QuartzCore
 import WebKit
+
+private let islandLogger = Logger(subsystem: "com.local.feishu-knowledge-island", category: "interaction")
 
 private let kHotkeySignature: OSType = 0x464B4131 // 'FKA1'
 private let kHotkeyClipboardID: UInt32 = 1 // Option+Shift+K
@@ -25,10 +29,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var statusItem: NSStatusItem!
     private var panel: DynamicIslandPanel!
     private var webView: WKWebView!
+    private var consoleWindow: NSWindow?
+    private var viewportWidth: NSLayoutConstraint!
+    private var viewportHeight: NSLayoutConstraint!
     private var serverProcess: Process?
     private var ownsServer = false
     private var hotKeyRefs: [EventHotKeyRef?] = []
-    private var serverPort: Int = 18765
+    private let serverPort = ProcessInfo.processInfo.environment["FKA_SERVER_PORT"].flatMap(Int.init)
+        .flatMap { (1024...65535).contains($0) ? $0 : nil } ?? 18765
+    private var packagedBackend: URL? {
+        guard ProcessInfo.processInfo.environment["FKA_PROJECT_DIR"] == nil,
+              let resourceURL = Bundle.main.resourceURL else { return nil }
+        let backend = resourceURL.appendingPathComponent("backend/FeishuKnowledgeBackend")
+        return FileManager.default.isExecutableFile(atPath: backend.path) ? backend : nil
+    }
     private var projectDir: String = ""
 
     private var currentMode: String = "idle"
@@ -36,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var currentHeight: CGFloat = 32
     private var screenPref: ScreenPreference = .followFeishu
     private var outsideClickMonitor: Any?
+    private var pointerTimer: Timer?
+    private var lastPointerInPanel: NSPoint?
 
     private var pollMenuItem: NSMenuItem!
     private var openaiMenuItem: NSMenuItem!
@@ -56,10 +72,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         setupPanel()
         registerGlobalHotkeys()
         observeScreenAndFocus()
-        loadOverlayWhenReady()
+        loadOverlayWhenReady(openConsole: packagedBackend != nil && !CommandLine.arguments.contains("--background"))
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        menuOpenConsole()
+        return false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        pointerTimer?.invalidate()
         if let mon = outsideClickMonitor {
             NSEvent.removeMonitor(mon)
         }
@@ -88,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     private func isBackendUp() -> Bool {
-        guard let url = URL(string: "http://127.0.0.1:\(serverPort)/api/status") else { return false }
+        guard let url = URL(string: "http://127.0.0.1:\(serverPort)/api/health") else { return false }
         var req = URLRequest(url: url)
         req.timeoutInterval = 0.8
         let sem = DispatchSemaphore(value: 0)
@@ -108,21 +130,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             ownsServer = false
             return
         }
-        let serverScript = (projectDir as NSString).appendingPathComponent("server.py")
-        guard FileManager.default.fileExists(atPath: serverScript) else { return }
-
-        let pythonCandidates = [
-            "/opt/homebrew/bin/python3",
-            "/opt/homebrew/Caskroom/miniconda/base/bin/python3",
-            "/usr/local/bin/python3",
-            "/usr/bin/python3",
-        ]
-        let pythonPath = pythonCandidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/python3"
-
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: pythonPath)
-        proc.arguments = [serverScript, "--port", "\(serverPort)"]
-        proc.currentDirectoryURL = URL(fileURLWithPath: projectDir)
+        if let backend = packagedBackend {
+            proc.executableURL = backend
+            proc.arguments = ["--port", "\(serverPort)"]
+            proc.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        } else {
+            let serverScript = (projectDir as NSString).appendingPathComponent("server.py")
+            guard FileManager.default.fileExists(atPath: serverScript) else { return }
+            let pythonCandidates = [
+                "/opt/homebrew/bin/python3",
+                "/usr/local/bin/python3",
+                "/usr/bin/python3",
+            ]
+            let pythonPath = pythonCandidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/usr/bin/python3"
+            proc.executableURL = URL(fileURLWithPath: pythonPath)
+            proc.arguments = [serverScript, "--port", "\(serverPort)"]
+            proc.currentDirectoryURL = URL(fileURLWithPath: projectDir)
+        }
         var env = ProcessInfo.processInfo.environment
         let extraPath = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin"
         env["PATH"] = "\(extraPath):\(env["PATH"] ?? "/usr/bin:/bin")"
@@ -196,9 +221,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
         menu.addItem(.separator())
 
-        let browserItem = NSMenuItem(title: "在浏览器打开控制台", action: #selector(menuOpenBrowser), keyEquivalent: "")
-        browserItem.target = self
-        menu.addItem(browserItem)
+        let consoleItem = NSMenuItem(title: "打开灵动岛控制台…", action: #selector(menuOpenConsole), keyEquivalent: "")
+        consoleItem.target = self
+        menu.insertItem(consoleItem, at: 0)
+        menu.insertItem(.separator(), at: 1)
 
         let quitItem = NSMenuItem(title: "退出相关知识灵动岛", action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
@@ -220,6 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
+        panel.animationBehavior = .none
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -227,8 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(self, name: "native")
 
-        webView = WKWebView(frame: NSRect(origin: .zero, size: initialRect.size), configuration: cfg)
-        webView.autoresizingMask = [.width, .height]
+        webView = WKWebView(frame: .zero, configuration: cfg)
+        webView.translatesAutoresizingMaskIntoConstraints = false
         webView.setValue(false, forKey: "drawsBackground")
         if #available(macOS 12.0, *) {
             webView.underPageBackgroundColor = .clear
@@ -236,7 +263,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         webView.wantsLayer = true
         webView.layer?.backgroundColor = NSColor.clear.cgColor
         webView.navigationDelegate = self
-        panel.contentView = webView
+
+        // The panel clips a stable WebKit viewport while the pill animates inside it.
+        let contentView = NSView(frame: initialRect)
+        contentView.wantsLayer = true
+        contentView.clipsToBounds = true
+        panel.contentView = contentView
+        contentView.addSubview(webView)
+        viewportWidth = webView.widthAnchor.constraint(equalToConstant: 640)
+        viewportHeight = webView.heightAnchor.constraint(equalToConstant: 640)
+        NSLayoutConstraint.activate([
+            viewportWidth,
+            viewportHeight,
+            webView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            webView.topAnchor.constraint(equalTo: contentView.topAnchor),
+        ])
 
         positionTopCenter(width: currentWidth, height: currentHeight)
         panel.orderFrontRegardless()
@@ -268,16 +309,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         positionTopCenter(width: currentWidth, height: currentHeight)
     }
 
-    private func loadOverlayWhenReady() {
+    private func loadOverlayWhenReady(openConsole: Bool) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            for _ in 0..<25 {
-                if self.isBackendUp() { break }
-                Thread.sleep(forTimeInterval: 0.2)
+            while !self.isBackendUp() {
+                Thread.sleep(forTimeInterval: 0.5)
             }
             DispatchQueue.main.async {
                 if let url = URL(string: "http://127.0.0.1:\(self.serverPort)/overlay") {
                     self.webView.load(URLRequest(url: url))
+                    if openConsole || self.consoleWindow?.isVisible == true {
+                        self.menuOpenConsole()
+                    }
                 }
             }
         }
@@ -289,6 +332,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         evalJS("window.__fka && window.__fka.setNotch(\(notch.width), \(notch.height));")
         positionTopCenter(width: currentWidth, height: currentHeight)
         panel.orderFrontRegardless()
+        lastPointerInPanel = nil
+        if pointerTimer == nil {
+            // A nonactivating panel can miss WebKit pointer events while another app has focus.
+            let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+                self?.updateOverlayPointer()
+            }
+            timer.tolerance = 0.01
+            RunLoop.main.add(timer, forMode: .common)
+            pointerTimer = timer
+        }
+    }
+
+    private func updateOverlayPointer() {
+        let cursor = NSEvent.mouseLocation
+        var point = NSPoint(x: -1, y: -1)
+        if panel.isVisible && panel.frame.contains(cursor) {
+            let location = webView.convert(panel.convertPoint(fromScreen: cursor), from: nil)
+            let y = webView.isFlipped ? location.y : webView.bounds.maxY - location.y
+            point = NSPoint(x: location.x, y: y)
+        }
+        guard lastPointerInPanel != point else { return }
+        lastPointerInPanel = point
+        evalJS("window.__fka?.updatePointer(\(point.x), \(point.y));")
     }
 
     private func notchDimensions(_ screen: NSScreen) -> (width: CGFloat, height: CGFloat) {
@@ -339,15 +405,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
         switch screenPref {
         case .notchScreen:
-            if let notched = screens.first(where: { isNotched($0) }) {
-                return notched
-            }
-            return screens[0]
+            return screens.first(where: isBuiltIn) ?? screens[0]
         case .externalScreen:
-            if let ext = screens.first(where: { !isNotched($0) }) {
-                return ext
-            }
-            return screens.last ?? screens[0]
+            return screens.first(where: { !isBuiltIn($0) }) ?? screens[0]
         case .followFeishu:
             if let pt = feishuWindowCenterNS(),
                let matching = screens.first(where: { $0.frame.contains(pt) }) {
@@ -361,6 +421,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
+    private func isBuiltIn(_ screen: NSScreen) -> Bool {
+        guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return isNotched(screen)
+        }
+        return CGDisplayIsBuiltin(displayID.uint32Value) != 0
+    }
+
     private func positionTopCenter(width: CGFloat, height: CGFloat) {
         let screen = targetScreen()
         let notched = isNotched(screen)
@@ -369,8 +436,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         // Flush with absolute screen top edge on notched display; subtle gap below menu bar on non-notched
         let topOffset: CGFloat = notched ? 0 : 28
         let y = round(frame.maxY - height - topOffset)
-        panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
-        panel.invalidateShadow()
+        let nextFrame = NSRect(x: x, y: y, width: width, height: height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        viewportWidth.constant = max(viewportWidth.constant, width)
+        viewportHeight.constant = max(viewportHeight.constant, height)
+        if nextFrame != panel.frame {
+            panel.setFrame(nextFrame, display: false)
+        }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        CATransaction.commit()
     }
 
     // MARK: - JS Bridge
@@ -385,6 +460,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             let mode = (dict["mode"] as? String) ?? currentMode
             let activate = (dict["activate"] as? Bool) ?? false
 
+            if dict["trigger"] as? String == "hover", currentMode != mode {
+                islandLogger.debug("event=island_mode_changed trigger=hover mode=\(mode, privacy: .public)")
+            }
             currentMode = mode
             currentWidth = w
             currentHeight = h
@@ -402,7 +480,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 panel.makeKeyAndOrderFront(nil)
             } else {
                 panel.allowKeyFocus = false
-                panel.orderFrontRegardless()
+                if !panel.isVisible {
+                    panel.orderFrontRegardless()
+                }
             }
         case "focusInput":
             panel.allowKeyFocus = true
@@ -425,6 +505,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
             if let poll = dict["poll_enabled"] as? Bool {
                 pollMenuItem.state = poll ? .on : .off
+            }
+            if let value = dict["screen_preference"] as? String,
+               let preference = ScreenPreference(rawValue: value), preference != screenPref {
+                screenPref = preference
+                updateScreenMenuChecks()
             }
         default:
             break
@@ -544,24 +629,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     @objc private func menuScreenFollow() {
-        screenPref = .followFeishu
-        updateScreenMenuChecks()
+        setScreenPreference(.followFeishu)
     }
 
     @objc private func menuScreenNotch() {
-        screenPref = .notchScreen
-        updateScreenMenuChecks()
+        setScreenPreference(.notchScreen)
     }
 
     @objc private func menuScreenExternal() {
-        screenPref = .externalScreen
-        updateScreenMenuChecks()
+        setScreenPreference(.externalScreen)
     }
 
-    @objc private func menuOpenBrowser() {
-        if let url = URL(string: "http://127.0.0.1:\(serverPort)/") {
-            NSWorkspace.shared.open(url)
+    private func setScreenPreference(_ preference: ScreenPreference) {
+        evalJS("window.__fka && window.__fka.setScreenPreference('\(preference.rawValue)');")
+    }
+
+    @objc private func menuOpenConsole() {
+        guard let url = URL(string: "http://127.0.0.1:\(serverPort)/console") else { return }
+        if consoleWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 910, height: 740),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            let consoleWebView = WKWebView(frame: .zero)
+            window.title = "飞书相关知识"
+            window.contentMinSize = NSSize(width: 620, height: 450)
+            window.isReleasedWhenClosed = false
+            window.contentView = consoleWebView
+            window.center()
+            window.setFrameAutosaveName("FKAConsole")
+            consoleWindow = window
         }
+        if let window = consoleWindow, let view = window.contentView as? WKWebView,
+           !window.isVisible || (view.url == nil && !view.isLoading) {
+            view.load(URLRequest(url: url))
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        consoleWindow?.makeKeyAndOrderFront(nil)
+        islandLogger.info("console_window_opened")
     }
 
     @objc private func menuQuit() {

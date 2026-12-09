@@ -8,13 +8,16 @@ import shutil
 import tempfile
 from copy import deepcopy
 from pathlib import Path
+from threading import RLock
 from typing import Any
 
+from keychain import read_api_key
+
 PROJECT_DIR = Path(__file__).resolve().parent
-WORKSPACE_ROOT = PROJECT_DIR.parent
-CONFIG_DIR = Path.home() / ".config" / "feishu-knowledge-assistant"
+CONFIG_DIR = Path(os.environ.get("FKA_CONFIG_DIR") or Path.home() / ".config" / "feishu-knowledge-assistant")
 CONFIG_FILE = CONFIG_DIR / "config.json"
 HISTORY_FILE = CONFIG_DIR / "history.json"
+CONFIG_LOCK = RLock()
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "backend": "openai",
@@ -25,6 +28,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "poll_interval_seconds": 3,
     "poll_chat_limit": 10,
     "auto_popup": True,
+    "hover_summary": True,
+    "screen_preference": "follow_feishu",
+    "group_scope": "recent",
+    "sender_scope": "all",
+    "direct_scope": "recent",
+    "watch_groups": [],
+    "watch_people": [],
+    "ignore_groups": [],
+    "ignore_people": [],
     "sources": {
         "feishu_messages": True,
         "feishu_docs": True,
@@ -88,11 +100,20 @@ def _read_env_key(path: Path, key_name: str) -> str:
     return ""
 
 
-def get_openai_api_key() -> str:
+def _env_candidate_files() -> list[Path]:
+    return [CONFIG_DIR / ".env", PROJECT_DIR / ".env"]
+
+
+def get_openai_api_key(cfg: dict[str, Any] | None = None) -> str:
+    if cfg and cfg.get("openai_console_url"):
+        endpoint = get_openai_base_url(cfg)
+        key = read_api_key(endpoint)
+        if key or endpoint != _legacy_base_url(cfg):
+            return key
     env_val = os.environ.get("OPENAI_API_KEY", "").strip()
     if env_val:
         return env_val
-    for candidate in (CONFIG_DIR / ".env", PROJECT_DIR / ".env"):
+    for candidate in _env_candidate_files():
         val = _read_env_key(candidate, "OPENAI_API_KEY")
         if val and re.fullmatch(r"sk-[A-Za-z0-9_-]{12,300}", val):
             return val
@@ -100,10 +121,16 @@ def get_openai_api_key() -> str:
 
 
 def get_openai_base_url(cfg: dict[str, Any] | None = None) -> str:
+    if cfg and cfg.get("openai_console_url"):
+        return str(cfg["openai_console_url"]).rstrip("/")
+    return _legacy_base_url(cfg)
+
+
+def _legacy_base_url(cfg: dict[str, Any] | None = None) -> str:
     env_val = os.environ.get("OPENAI_BASE_URL", "").strip()
     if env_val:
         return env_val.rstrip("/")
-    for candidate in (CONFIG_DIR / ".env", PROJECT_DIR / ".env"):
+    for candidate in _env_candidate_files():
         val = _read_env_key(candidate, "OPENAI_BASE_URL")
         if val:
             return val.rstrip("/")
@@ -122,7 +149,7 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return out
 
 
-def load_config() -> dict[str, Any]:
+def _stored_config() -> dict[str, Any]:
     cfg = deepcopy(DEFAULT_CONFIG)
     if CONFIG_FILE.is_file():
         try:
@@ -131,35 +158,66 @@ def load_config() -> dict[str, Any]:
                 cfg = _deep_merge(cfg, stored)
         except (OSError, ValueError):
             pass
-    # Auto-fallback to codex if no OpenAI key is configured and user hasn't explicitly forced openai
-    if cfg.get("backend") == "openai" and not get_openai_api_key() and codex_cli_path():
+    return cfg
+
+
+def load_config() -> dict[str, Any]:
+    cfg = _stored_config()
+    if cfg.get("backend") == "openai" and not cfg.get("model_configured") and not get_openai_api_key(cfg) and codex_cli_path():
         cfg["backend"] = "codex"
     return cfg
 
 
 def save_config(updates: dict[str, Any]) -> dict[str, Any]:
-    current = load_config()
+    with CONFIG_LOCK:
+        return _save_config(updates)
+
+
+def _save_config(updates: dict[str, Any]) -> dict[str, Any]:
+    current = _stored_config()
     allowed_top = {
         "backend",
         "openai_model",
         "openai_base_url",
+        "openai_console_url",
+        "model_configured",
         "codex_model",
         "poll_enabled",
         "poll_interval_seconds",
         "poll_chat_limit",
         "auto_popup",
+        "hover_summary",
+        "screen_preference",
+        "group_scope",
+        "sender_scope",
+        "direct_scope",
+        "watch_groups",
+        "watch_people",
+        "ignore_groups",
+        "ignore_people",
         "sources",
         "local_roots",
         "custom_synonyms",
         "exclude_chat_ids",
         "port",
     }
+    choices = {
+        "backend": ("openai", "codex"),
+        "screen_preference": ("follow_feishu", "notch", "external"),
+        "group_scope": ("recent", "selected", "except"),
+        "sender_scope": ("all", "selected", "except"),
+        "direct_scope": ("off", "recent", "selected", "except"),
+    }
     filtered: dict[str, Any] = {}
     for k, v in updates.items():
         if k not in allowed_top:
             continue
-        if k == "backend" and v not in ("openai", "codex"):
-            raise ValueError("backend 仅支持 openai 或 codex")
+        if k in choices and v not in choices[k]:
+            raise ValueError(f"无效的设置项 {k}")
+        if k in ("auto_popup", "hover_summary", "poll_enabled", "model_configured") and not isinstance(v, bool):
+            raise ValueError(f"无效的设置项 {k}")
+        if k in ("watch_groups", "watch_people", "ignore_groups", "ignore_people"):
+            v = _normalize_roster(v, people=k.endswith("_people"))
         if k == "poll_interval_seconds":
             v = max(2, min(120, int(v)))
         if k == "poll_chat_limit":
@@ -184,6 +242,22 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
     return merged
+
+
+def _normalize_roster(value: Any, *, people: bool) -> list[dict[str, str]]:
+    if not isinstance(value, list) or len(value) > 100:
+        raise ValueError("每份监听名单最多可添加 100 项。")
+    pattern = r"ou_[A-Za-z0-9_-]+" if people else r"oc_[A-Za-z0-9_-]+"
+    entries = {}
+    for item in value:
+        if not isinstance(item, dict) or not re.fullmatch(pattern, str(item.get("id") or "")):
+            raise ValueError("监听名单中有无效的飞书 ID。")
+        member_id = item["id"]
+        entry = {"id": member_id, "name": str(item.get("name") or member_id)[:200]}
+        if people and re.fullmatch(r"oc_[A-Za-z0-9_-]+", str(item.get("chat_id") or "")):
+            entry["chat_id"] = item["chat_id"]
+        entries[member_id] = entry
+    return list(entries.values())
 
 
 def load_history(limit: int = 30) -> list[dict[str, Any]]:

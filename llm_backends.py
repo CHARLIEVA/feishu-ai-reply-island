@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import subprocess
 import tempfile
 import time
@@ -11,7 +12,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from config import codex_cli_path, get_openai_api_key, get_openai_base_url, load_config
+from config import PROJECT_DIR, codex_cli_path, get_openai_api_key, get_openai_base_url, load_config
 
 
 class LLMError(RuntimeError):
@@ -22,7 +23,7 @@ def backend_status(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg = cfg or load_config()
     return {
         "active": cfg.get("backend", "openai"),
-        "openai_configured": bool(get_openai_api_key()),
+        "openai_configured": bool(get_openai_api_key(cfg)),
         "openai_model": cfg.get("openai_model", "gpt-4.1-mini"),
         "codex_available": bool(codex_cli_path()),
         "codex_model": cfg.get("codex_model", ""),
@@ -74,6 +75,11 @@ def _parse_json_relaxed(raw: str) -> dict[str, Any]:
     return obj
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _call_openai(
     system_prompt: str,
     user_prompt: str,
@@ -81,12 +87,12 @@ def _call_openai(
     schema: dict[str, Any],
     model: str,
     base_url: str,
+    api_key: str,
     max_output_tokens: int = 1200,
     timeout: int = 55,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    api_key = get_openai_api_key()
     if not api_key:
-        raise LLMError("未检测到 OPENAI_API_KEY，请切换为 Codex CLI 或在 ~/.config/feishu-knowledge-assistant/.env 中配置密钥。")
+        raise LLMError("请在控制台配置 API Key，或切换到 Codex CLI。")
 
     body: dict[str, Any] = {
         "model": model,
@@ -118,23 +124,23 @@ def _call_openai(
         method="POST",
     )
 
+    trust_store = PROJECT_DIR / "certificates" / "cacert.pem"
+    tls = ssl.create_default_context()
+    if trust_store.is_file():
+        tls.load_verify_locations(cafile=trust_store)
+    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=tls))
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        err_body = ""
-        try:
-            err_body = exc.read().decode("utf-8", errors="ignore")[:300]
-        except Exception:
-            pass
         if exc.code in (401, 403):
             raise LLMError("OpenAI API 密钥无效或无权访问该模型，可一键切换为本地 Codex CLI。") from None
         if exc.code == 404:
             raise LLMError(f"模型 {model} 不存在或无权限，请调整模型名称或切换为 Codex CLI。") from None
         if exc.code == 429:
             raise LLMError("OpenAI API 请求超限或余额不足，可切换为本地 Codex CLI。") from None
-        raise LLMError(f"OpenAI API 调用失败 (HTTP {exc.code}): {err_body}") from None
+        raise LLMError(f"OpenAI API 调用失败（HTTP {exc.code}）。") from None
     except urllib.error.URLError as exc:
         raise LLMError(f"无法连接 OpenAI 服务：{exc.reason}") from None
     except TimeoutError:
@@ -238,6 +244,7 @@ def call_structured(
     backend_override: str | None = None,
     max_output_tokens: int = 1200,
     timeout: int = 60,
+    api_key: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     cfg = cfg or load_config()
     backend = (backend_override or cfg.get("backend") or "openai").strip().lower()
@@ -256,6 +263,7 @@ def call_structured(
         schema=schema,
         model=str(cfg.get("openai_model") or "gpt-4.1-mini").strip(),
         base_url=get_openai_base_url(cfg),
+        api_key=get_openai_api_key(cfg) if api_key is None else api_key,
         max_output_tokens=max_output_tokens,
         timeout=timeout,
     )

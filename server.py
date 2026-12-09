@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import queue
 import subprocess
@@ -15,12 +16,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from config import PROJECT_DIR, load_config, load_history, save_config
+from config import PROJECT_DIR, get_openai_base_url, load_config, load_history, save_config
+from console_settings import configure_model, discover_roster
 from engine import KnowledgeEngine
+from keychain import KeychainError
 from listener import FeishuMessageListener, get_lark_auth_info
-from llm_backends import backend_status
+from llm_backends import LLMError, backend_status
 
 UI_DIR = PROJECT_DIR / "ui"
+CONSOLE_FILE = PROJECT_DIR / "docs" / "design" / "desktop-console.html"
+LOG = logging.getLogger(__name__)
+CONSOLE_SETTINGS = {
+    "poll_enabled", "group_scope", "sender_scope", "direct_scope", "watch_groups", "watch_people",
+    "ignore_groups", "ignore_people", "auto_popup", "hover_summary", "screen_preference",
+}
 
 
 class EventBroker:
@@ -100,6 +109,7 @@ class AssistantRuntime:
     ) -> dict[str, Any]:
         cfg = load_config()
         active_backend = backend_override or cfg.get("backend", "openai")
+        auto_popup = trigger != "auto_feishu" or cfg["auto_popup"]
         self.broker.publish(
             "card_loading",
             {
@@ -108,7 +118,7 @@ class AssistantRuntime:
                 "chat_name": chat_name,
                 "trigger": trigger,
                 "backend": active_backend,
-                "auto_popup": bool(cfg.get("auto_popup", True)),
+                "auto_popup": auto_popup,
             },
         )
         card = self.engine.answer(
@@ -127,7 +137,7 @@ class AssistantRuntime:
             "card_ready",
             {
                 "card": card,
-                "auto_popup": bool(cfg.get("auto_popup", True)),
+                "auto_popup": auto_popup,
             },
         )
         return card
@@ -141,6 +151,25 @@ class AssistantRuntime:
             "lark": get_lark_auth_info(),
             "listener": self.listener.status(),
             "latest_card": self.latest_card,
+        }
+
+    def console_status(self) -> dict[str, Any]:
+        cfg = load_config()
+        llm = backend_status(cfg)
+        lark = get_lark_auth_info()
+        card = self.latest_card or {}
+        last_call = card.get("llm") or {}
+        return {
+            "ok": True,
+            "config": {key: cfg[key] for key in CONSOLE_SETTINGS | {"exclude_chat_ids"}},
+            "llm": {**llm, "base_url": get_openai_base_url(cfg)},
+            "lark": {"ok": lark["ok"], "user_name": lark.get("user_name", "")},
+            "listener": self.listener.status(),
+            "last_call": {
+                "status": card.get("status"),
+                "model": last_call.get("model"),
+                "elapsed_ms": last_call.get("elapsed_ms"),
+            } if last_call and last_call.get("model") != "-" else None,
         }
 
 
@@ -189,6 +218,8 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -201,6 +232,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 
@@ -212,12 +244,94 @@ class RequestHandler(BaseHTTPRequestHandler):
         data = json.loads(raw.decode("utf-8"))
         return data if isinstance(data, dict) else {}
 
+    def _console_is_local(self, *, write: bool = False) -> bool:
+        authority = f"127.0.0.1:{self.server.server_address[1]}"
+        if self.headers.get("Host") != authority:
+            return False
+        if write:
+            return (self.headers.get("Origin") == f"http://{authority}"
+                    and self.headers.get_content_type() == "application/json")
+        return True
+
+    def _deny_console(self) -> None:
+        self.close_connection = True
+        self._send_json({"ok": False, "error": "只能从本机桌面控制台操作。"}, HTTPStatus.FORBIDDEN)
+
+    def _is_local_request(self, *, write: bool = False) -> bool:
+        port = self.server.server_address[1]
+        authority = self.headers.get("Host")
+        if authority not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return False
+        origin = self.headers.get("Origin")
+        return not write or (
+            origin in (None, f"http://{authority}") and self.headers.get_content_type() == "application/json"
+        )
+
+    def _console_get(self, route: str, query: str) -> None:
+        if not self._console_is_local():
+            self._deny_console()
+            return
+        if route == "/console":
+            self._send_html(CONSOLE_FILE)
+        elif route == "/api/console/status":
+            self._send_json(RUNTIME.console_status())
+        elif route == "/api/console/roster":
+            params = urllib.parse.parse_qs(query)
+            try:
+                items, notice = discover_roster(
+                    params.get("kind", [""])[0], params.get("q", [""])[0].strip(),
+                    tuple(params.get("group", [])),
+                )
+            except ValueError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            except RuntimeError as exc:
+                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+            else:
+                self._send_json({"ok": True, "items": items, "notice": notice})
+        else:
+            self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+    def _console_post(self, route: str, body: dict[str, Any]) -> None:
+        try:
+            if route == "/api/console/model/test":
+                result = configure_model(body, test=True)
+                self._send_json({"ok": True, **result})
+                return
+            if route == "/api/console/model":
+                configure_model(body, test=False)
+            elif route == "/api/console/settings":
+                save_config({key: value for key, value in body.items() if key in CONSOLE_SETTINGS})
+                LOG.info(json.dumps({"event": "console_settings_saved", "fields": sorted(body.keys() & CONSOLE_SETTINGS)}))
+            else:
+                self._send_json({"ok": False, "error": "Not found"}, HTTPStatus.NOT_FOUND)
+                return
+        except ValueError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except KeychainError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.SERVICE_UNAVAILABLE)
+        except (LLMError, OSError) as exc:
+            LOG.warning(json.dumps({"event": "console_operation_failed", "route": route, "type": type(exc).__name__}))
+            self._send_json({"ok": False, "error": "操作失败。请检查模型地址、密钥、模型权限或本机 CLI 后重试。"},
+                            HTTPStatus.BAD_GATEWAY)
+        else:
+            RUNTIME.broker.publish("status", RUNTIME.status_payload())
+            self._send_json(RUNTIME.console_status())
+
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
+        if not self._is_local_request():
+            self._deny_console()
+            return
 
+        if route == "/console" or route.startswith("/api/console/"):
+            self._console_get(route, parsed.query)
+            return
         if route in ("/", "/overlay"):
             self._send_html(UI_DIR / "overlay.html")
+            return
+        if route == "/api/health":
+            self._send_json({"ok": True})
             return
         if route == "/api/status":
             self._send_json(RUNTIME.status_payload())
@@ -255,10 +369,20 @@ class RequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         route = parsed.path
+        if not self._is_local_request(write=True):
+            self._deny_console()
+            return
+        if route.startswith("/api/console/") and not self._console_is_local(write=True):
+            self._deny_console()
+            return
         try:
             body = self._read_json_body()
         except ValueError:
             self._send_json({"ok": False, "error": "请求 JSON 格式错误"}, HTTPStatus.BAD_REQUEST)
+            return
+
+        if route.startswith("/api/console/"):
+            self._console_post(route, body)
             return
 
         if route == "/api/query":
@@ -288,7 +412,8 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         if route == "/api/config":
             try:
-                updated = save_config(body)
+                updated = save_config({key: value for key, value in body.items()
+                                       if key not in ("openai_console_url", "model_configured")})
             except ValueError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
@@ -309,6 +434,7 @@ class RequestHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description="Feishu Related-Knowledge Assistant Server")
     parser.add_argument("--port", type=int, default=0, help="Port to bind on 127.0.0.1")
     parser.add_argument("--no-listener", action="store_true", help="Disable background Feishu polling")
@@ -328,10 +454,10 @@ def main() -> None:
 
     cfg = load_config()
     port = args.port or int(cfg.get("port", 18765))
+    server = ThreadingHTTPServer(("127.0.0.1", port), RequestHandler)
     if not args.no_listener:
         RUNTIME.start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), RequestHandler)
     print(f"[FeishuKnowledgeAssistant] listening on http://127.0.0.1:{port}", flush=True)
     try:
         server.serve_forever()

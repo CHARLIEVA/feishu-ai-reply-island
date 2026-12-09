@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from config import lark_cli_path, load_config
+from listening_rules import needs_recent_chats, policy_key, select_chats, sender_allowed
 from retrievers import _extract_message_text, _parse_feishu_time, _run_lark_json
 
 SMALLTALK_RE = re.compile(
@@ -145,8 +146,10 @@ class FeishuMessageListener:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._seen_msg_ids: dict[str, str] = {}
+        self._unseeded_chats: set[str] = set()
         self._processed_ids: set[str] = set()
         self._seeded = False
+        self._policy = None
         self._started_at = datetime.now()
         self._my_open_id = ""
         self._my_name = ""
@@ -193,8 +196,16 @@ class FeishuMessageListener:
         if not self._my_open_id and not self._refresh_identity():
             return
 
+        current_policy = policy_key(cfg)
+        if self._policy != current_policy:
+            self._seen_msg_ids.clear()
+            self._unseeded_chats.clear()
+            self._processed_ids.clear()
+            self._seeded = False
+            self._started_at = datetime.now()
+            self._policy = current_policy
+
         limit = max(1, min(25, int(cfg.get("poll_chat_limit", 8))))
-        excluded = set(cfg.get("exclude_chat_ids") or [])
         chat_res = _run_lark_json(
             [
                 "im",
@@ -211,19 +222,16 @@ class FeishuMessageListener:
                 "json",
             ],
             timeout=15,
-        )
-        if not chat_res:
+        ) if needs_recent_chats(cfg) else {"data": {"chats": []}}
+        if not chat_res or chat_res.get("ok") is False:
             with self._lock:
                 self._stats["last_error"] = "拉取飞书会话列表失败，将自动重试"
             return
 
-        chats = [
-            c
-            for c in ((chat_res.get("data") or {}).get("chats") or [])
-            if isinstance(c, dict) and c.get("chat_id") and c.get("chat_id") not in excluded
-        ]
+        recent = [chat for chat in (chat_res.get("data") or {}).get("chats", []) if isinstance(chat, dict)]
+        chats = select_chats(cfg, recent)
 
-        def _fetch_latest(chat: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        def _fetch_latest(chat: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
             cid = str(chat["chat_id"])
             res = _run_lark_json(
                 [
@@ -243,27 +251,37 @@ class FeishuMessageListener:
                 ],
                 timeout=12,
             )
-            msgs = ((res or {}).get("data") or {}).get("messages") or []
+            if not res or res.get("ok") is False:
+                return chat, None
+            msgs = (res.get("data") or {}).get("messages") or []
             return chat, [m for m in msgs if isinstance(m, dict)]
 
-        chat_batches: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        chat_batches: list[tuple[dict[str, Any], list[dict[str, Any]] | None]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             for res_pair in pool.map(_fetch_latest, chats):
                 chat_batches.append(res_pair)
 
+        if current_policy != policy_key(load_config()) or self._stop.is_set():
+            return
         new_questions: list[dict[str, Any]] = []
         for chat, msgs in chat_batches:
             cid = str(chat["chat_id"])
+            if msgs is None:
+                if not self._seeded:
+                    self._unseeded_chats.add(cid)
+                continue
             if not msgs:
+                self._unseeded_chats.discard(cid)
                 continue
             latest_id = str(msgs[0].get("message_id") or "")
             prev_id = self._seen_msg_ids.get(cid)
             chat_mode = str(chat.get("chat_mode") or "")
             is_self_chat = chat_mode == "p2p" and str(chat.get("p2p_target_id") or "") == self._my_open_id
 
-            if not self._seeded:
+            if not self._seeded or cid in self._unseeded_chats:
                 # Seed initial baseline on startup without triggering popups on historical messages
                 self._seen_msg_ids[cid] = latest_id
+                self._unseeded_chats.discard(cid)
                 for m in msgs:
                     mid = str(m.get("message_id") or "")
                     if mid:
@@ -301,6 +319,8 @@ class FeishuMessageListener:
                 if sender_type != "user":
                     continue
                 if sender_id == self._my_open_id and not is_self_chat:
+                    continue
+                if not sender_allowed(cfg, chat_mode, sender_id):
                     continue
                 if str(m.get("msg_type") or "") not in ("text", "post"):
                     continue
@@ -348,7 +368,8 @@ class FeishuMessageListener:
             self._stats["seeded"] = self._seeded
             self._stats["monitored_chats"] = len(chats)
             self._stats["last_poll_at"] = datetime.now().strftime("%H:%M:%S")
-            self._stats["last_error"] = ""
+            failed = sum(msgs is None for _, msgs in chat_batches)
+            self._stats["last_error"] = f"{failed} 个会话读取失败，将自动重试" if failed else ""
             self._stats["detected_questions"] += len(new_questions)
 
         if self._on_status_change:
@@ -376,6 +397,8 @@ class FeishuMessageListener:
                 except Exception as exc:
                     with self._lock:
                         self._stats["last_error"] = str(exc)[:180]
+            else:
+                self._policy = None
             self._stop.wait(interval)
         with self._lock:
             self._stats["running"] = False

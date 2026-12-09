@@ -27,30 +27,31 @@
 
 ## 快速开始
 
-**环境要求**　macOS 13+、Python 3.10+、Xcode Command Line Tools。飞书使用已登录个人账号的 `lark-cli`，模型可选 OpenAI API 或已登录的 Codex CLI。
+### 安装 macOS App
+
+1. 从 [GitHub Releases](https://github.com/CHARLIEVA/feishu-ai-reply-island/releases) 下载适用于 Apple Silicon 的 DMG，需要 macOS 13 或更高版本。
+2. 打开 DMG，把 `FeishuKnowledgeOverlay.app` 拖到「应用程序」，再双击打开。首次启动会显示设置窗口。
+3. 在「模型与密钥」配置 OpenAI API 或本机 Codex CLI。要连接飞书，先安装并登录 `lark-cli`，再在「飞书监听」设置群聊和人员范围。
+
+安装包包含运行所需的 Python 后端。飞书与 Codex 登录方式见 [AI 配置指南](AI配置指南.md)。关闭窗口后，可从 Mac 顶部菜单栏的 `✦` 重新打开设置。
+
+### 从源码运行
+
+在 macOS 13 或更高版本安装 Python 3.10+ 和 Xcode Command Line Tools，再运行：
 
 ```sh
 git clone https://github.com/CHARLIEVA/feishu-ai-reply-island.git
 cd feishu-ai-reply-island
-```
-
-第一次安装可以把目录交给 Codex、Claude Code 或其他 AI 编程工具，并告诉它：
-
-> 请按《AI 配置指南》检查本机依赖，帮我用自己的飞书账号和模型配置并启动灵动岛。
-
-依赖和账号就绪后，运行：
-
-```sh
 ./start.command
 ```
 
-首次启动会在当前 Mac 上编译 Swift 应用。也可以按 [AI 配置指南](AI配置指南.md) 手动设置。
+开发时从最新的 `main` 创建分支，验证后提交 PR 到 `main`。`v0.1.0` 标记首个安装包版本。
 
 ## 产品功能
 
-- **自动弹出**　轮询最近活跃的私聊和群聊。符合条件的新提问或 `@你` 消息会触发检索。
+- **自动弹出**　可指定或排除群聊与人员，单独管理私聊。符合条件的新提问或 `@你` 消息会触发检索。
 - **带出处的草稿**　检索飞书消息、云文档和可选的本地目录。看完摘要后，可以打开原文核对，再复制回复草稿。
-- **随时手动查**　在菜单栏的 `✦` 菜单切换模型、开关自动监听，或打开本机控制台。
+- **随时手动查**　在菜单栏的 `✦` 菜单打开桌面控制台，设置模型、监听范围和灵动岛显示方式。
 
 | 快捷键 | 操作 |
 | --- | --- |
