@@ -409,6 +409,7 @@
     align-items: center;
     gap: 5px;
     flex-shrink: 0;
+    max-width: 60%;
   }
 
   .engine-btn {
@@ -417,6 +418,10 @@
     color: var(--blue-bright);
     border-radius: 999px;
     padding: 2px 9px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 11px;
     font-weight: 500;
     cursor: pointer;
@@ -435,6 +440,7 @@
     color: var(--text-2);
     width: 24px;
     height: 24px;
+    flex-shrink: 0;
     border-radius: 999px;
     cursor: pointer;
     display: inline-flex;
@@ -442,6 +448,13 @@
     justify-content: center;
     font-size: 12px;
     transition: background 0.15s, color 0.15s;
+  }
+  #settingsBtn {
+    padding: 0;
+  }
+  #settingsBtn:focus-visible {
+    outline: 2px solid var(--blue-bright);
+    outline-offset: -2px;
   }
   .icon-btn:hover {
     background: var(--island-surface-hover);
@@ -878,6 +891,13 @@
         <div class="notch-spacer" aria-hidden="true"></div>
         <div class="header-actions">
           <button id="engineBtn" class="engine-btn" title="一键切换 OpenAI API / 本地 Codex CLI">OpenAI API</button>
+          <button id="settingsBtn" class="icon-btn" type="button" title="打开设置" aria-label="打开设置">
+            <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" focusable="false"
+                 fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+              <path d="M8.9 4.6L10.2 4.2L10.2 1.7L13.8 1.7L13.8 4.2L15.1 4.6L16.2 5.2L18.0 3.4L20.6 6.0L18.8 7.8L19.4 8.9L19.8 10.2L22.3 10.2L22.3 13.8L19.8 13.8L19.4 15.1L18.8 16.2L20.6 18.0L18.0 20.6L16.2 18.8L15.1 19.4L13.8 19.8L13.8 22.3L10.2 22.3L10.2 19.8L8.9 19.4L7.8 18.8L6.0 20.6L3.4 18.0L5.2 16.2L4.6 15.1L4.2 13.8L1.7 13.8L1.7 10.2L4.2 10.2L4.6 8.9L5.2 7.8L3.4 6.0L6.0 3.4L7.8 5.2Z"/>
+              <circle cx="12" cy="12" r="3.3"/>
+            </svg>
+          </button>
           <button id="toggleExpandBtn" class="icon-btn" title="展开/收起详情">⤢</button>
           <button id="collapseBtn" class="icon-btn" title="收起回灵动岛 (Esc)">⌃</button>
         </div>
@@ -1433,6 +1453,13 @@ el('idleBar').addEventListener('click', () => {
 
 el('viewDetailBtn').addEventListener('click', () => {
   setMode(state.mode === 'expanded' ? 'peek' : 'expanded', { activate: state.mode !== 'expanded' });
+});
+el('settingsBtn').addEventListener('click', () => {
+  if (isNative) {
+    nativeSend({ type: 'openSettings' });
+  } else {
+    window.location.assign('/console');
+  }
 });
 el('toggleExpandBtn').addEventListener('click', () => {
   setMode(state.mode === 'expanded' ? 'peek' : 'expanded', { activate: state.mode !== 'expanded' });

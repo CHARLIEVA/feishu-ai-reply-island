@@ -498,6 +498,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             if let raw = dict["url"] as? String {
                 openValidatedLink(raw)
             }
+        case "openSettings":
+            menuOpenConsole()
         case "syncMenuState":
             if let backend = dict["backend"] as? String {
                 openaiMenuItem.state = (backend == "openai") ? .on : .off
